@@ -82,7 +82,7 @@ export async function runInit(opts: InitOptions): Promise<void> {
   const root = findRepoRoot();
   if (isHomeDirectory(root)) {
     log.warn(
-      `${root} is your home directory, so .claude/settings.json there is Claude Code's user-scope settings and kenkeep hooks will run in every project. Run \`npx kenkeep init\` inside a project instead.`
+      `${root} is your home directory. Host configs here can be user-scope (Claude Code reads ~/.claude/settings.json in every project), so kenkeep hooks may run in every project. Run \`npx kenkeep init --harnesses <id>\` inside a project instead.`
     );
   }
   const paths = repoPaths(root);

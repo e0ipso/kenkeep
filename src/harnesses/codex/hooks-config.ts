@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 import { atomicWriteJson } from '../../lib/fs-atomic.js';
+import { guardedNodeCommand, posixShCommand } from '../../lib/shared-hooks.js';
 import type { HookEvent, HookSpec } from '../types.js';
 
 /**
@@ -165,7 +166,11 @@ export async function writeCodexHooks(
 
   for (const hook of hooks) {
     const list = (hookTable[hook.event] ??= []);
-    const command = `node ./${hook.scriptPath}`;
+    // Codex runs `command` as `$SHELL -lc <command>` (falls back to /bin/sh;
+    // https://github.com/openai/codex/blob/main/codex-rs/hooks/src/engine/command_runner.rs,
+    // `build_command`). `$SHELL` can be a non-POSIX shell such as fish, so
+    // the guard is wrapped in an explicit `sh -c`.
+    const command = posixShCommand(guardedNodeCommand(`./${hook.scriptPath}`));
     const cmd: CodexHookCommand = {
       type: 'command',
       command,

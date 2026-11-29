@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { atomicWriteFile } from '../../lib/fs-atomic.js';
+import { guardedNodeCommand } from '../../lib/shared-hooks.js';
 import type { HookEvent, HookSpec } from '../types.js';
 
 /**
@@ -106,7 +107,9 @@ export async function writeClaudeHookConfig(
 
   for (const hook of hooks) {
     const groupList = (settings.hooks[hook.event] ??= []);
-    const command = `node "$CLAUDE_PROJECT_DIR/${hook.scriptPath}"`;
+    // Claude Code passes `command` to `sh -c` on macOS and Linux
+    // (https://code.claude.com/docs/en/hooks), so the plain sh guard runs.
+    const command = guardedNodeCommand(`"$CLAUDE_PROJECT_DIR/${hook.scriptPath}"`);
     const group: ClaudeHookGroup = {
       hooks: [{ type: 'command', command, ...(hook.async ? { async: true } : {}) }],
     };

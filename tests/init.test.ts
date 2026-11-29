@@ -483,14 +483,14 @@ describe('init', () => {
       const entries = settings.hooks?.[event];
       expect(entries, `expected hook entry for ${event}`).toBeDefined();
       expect(entries?.[0]?.hooks[0]?.command).toBe(
-        'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"'
+        'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"; fi'
       );
     }
     const sessionEnd = (settings.hooks?.['SessionEnd'] ?? []).flatMap(e =>
       e.hooks.map(h => h.command)
     );
     expect(sessionEnd).toContain(
-      'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-lint-tick.cjs"'
+      'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-lint-tick.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-lint-tick.cjs"; fi'
     );
 
     const sessionStart = settings.hooks?.['SessionStart'];
@@ -501,11 +501,13 @@ describe('init', () => {
     expect(startCommands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          command: 'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-proposal-drain.cjs"',
+          command:
+            'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-proposal-drain.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-proposal-drain.cjs"; fi',
           async: true,
         }),
         expect.objectContaining({
-          command: 'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-session-start.cjs"',
+          command:
+            'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-session-start.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-session-start.cjs"; fi',
         }),
       ])
     );

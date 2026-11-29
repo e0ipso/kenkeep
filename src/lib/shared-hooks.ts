@@ -25,6 +25,33 @@ export function sharedHookScriptPath(harnessId: string, scriptPath: string): str
   return `.ai/kenkeep/hooks/${harnessId}/${scriptPath}`;
 }
 
+/**
+ * POSIX sh hook command that runs `node` on a script only when the file
+ * exists. When the file is missing (a fresh clone before `init`, or a
+ * registration left behind after `.ai/kenkeep/` was removed), the command
+ * exits 0 with no output, the same as Copilot's `walkUpCommand`. `exec`
+ * replaces the shell with node, so the hook payload stays on stdin and
+ * node's output and exit code pass through unchanged.
+ *
+ * @param scriptPathExpr Shell expression for the script path, already quoted
+ *   by the caller as needed, for example `"$CLAUDE_PROJECT_DIR/<path>"`.
+ */
+export function guardedNodeCommand(scriptPathExpr: string): string {
+  return `if [ -f ${scriptPathExpr} ]; then exec node ${scriptPathExpr}; fi`;
+}
+
+/**
+ * Wraps a POSIX sh script as `sh -c '<script>'`, for hosts that run the hook
+ * command through a shell that is not always POSIX (for example the user's
+ * `$SHELL`, which can be fish). The script must not contain single quotes.
+ */
+export function posixShCommand(script: string): string {
+  if (script.includes("'")) {
+    throw new Error('posixShCommand: script must not contain single quotes');
+  }
+  return `sh -c '${script}'`;
+}
+
 export type TemplateHooksDirName = 'hooks' | 'kk-hooks';
 
 /**

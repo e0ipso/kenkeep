@@ -1,3 +1,9 @@
+## [1.20.1](https://github.com/e0ipso/kenkeep/compare/v1.20.0...v1.20.1) (2026-11-29)
+
+### Bug Fixes
+
+* stop hook errors in projects that do not have kenkeep installed ([#153](https://github.com/e0ipso/kenkeep/issues/153)) ([d857db7](https://github.com/e0ipso/kenkeep/commit/d857db7f8559bdced2838d63325f1ac2cce00d14)), closes [#152](https://github.com/e0ipso/kenkeep/issues/152)
+
 ## [1.20.0](https://github.com/e0ipso/kenkeep/compare/v1.19.4...v1.20.0) (2026-11-24)
 
 ### Features

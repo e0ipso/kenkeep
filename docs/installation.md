@@ -78,7 +78,7 @@ Kenkeep detects a running Claude Code or Cursor session from the environment. Co
 [[hooks.Stop]]
 [[hooks.Stop.hooks]]
 type = "command"
-command = "node ./.ai/kenkeep/hooks/codex/kk-capture.cjs"
+command = "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-capture.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-capture.cjs; fi'"
 timeout = 30
 ```
 

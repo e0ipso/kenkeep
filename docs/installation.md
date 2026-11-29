@@ -43,7 +43,7 @@ If `.ai/kenkeep/nodes/` is at an older schema, `init` still finishes, leaves `no
 
 ## Teammates and fresh clones
 
-A clone has the committed host configs but none of the hook scripts they point at. Each teammate runs this once:
+A clone has the committed host configs but none of the hook scripts they point at. Until `init` runs, each Claude, Codex, Cursor and Copilot hook command finds no script and exits without output, so the session is not captured. `doctor` reports the missing scripts. Host configs committed by an older kenkeep have unguarded commands that print a `MODULE_NOT_FOUND` error instead. One maintainer runs `npx kenkeep init --harnesses <id> --upgrade` and commits the updated host configs. Each teammate runs this once:
 
 ```sh
 npx kenkeep init --harnesses <id>
@@ -78,7 +78,7 @@ Kenkeep detects a running Claude Code or Cursor session from the environment. Co
 [[hooks.Stop]]
 [[hooks.Stop.hooks]]
 type = "command"
-command = "node ./.ai/kenkeep/hooks/codex/kk-capture.cjs"
+command = "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-capture.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-capture.cjs; fi'"
 timeout = 30
 ```
 

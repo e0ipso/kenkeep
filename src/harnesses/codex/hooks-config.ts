@@ -3,15 +3,21 @@ import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 import { atomicWriteJson } from '../../lib/fs-atomic.js';
+import { guardedNodeCommand, posixShCommand } from '../../lib/shared-hooks.js';
 import type { HookEvent, HookSpec } from '../types.js';
 
 /**
- * Path prefix markers for hook commands owned by this package. Any
- * `hooks.json` entry whose command starts with one of these prefixes is
- * treated as one of ours and is wholesale replaced on upgrade. Entries
- * that do not carry a marker (user-authored hooks) are preserved untouched.
+ * Path markers for hook commands owned by this package. Any `hooks.json`
+ * entry whose command contains one of these markers is treated as one of
+ * ours and is wholesale replaced on upgrade, whatever wraps the script path.
+ * Entries that do not carry a marker (user-authored hooks) are preserved
+ * untouched.
  */
-const OWNED_COMMAND_PREFIXES = ['node ./.ai/kenkeep/hooks/codex/kk-', 'node ./.codex/hooks/kk-'];
+const OWNED_COMMAND_MARKERS = ['.ai/kenkeep/hooks/codex/kk-', '.codex/hooks/kk-'];
+
+function isOwnedCommand(command: string): boolean {
+  return OWNED_COMMAND_MARKERS.some(marker => command.includes(marker));
+}
 
 /**
  * Default per-hook timeout in seconds, applied to every command we
@@ -129,8 +135,8 @@ function guardAgainstTomlHooks(paths: CodexHookWritePaths): void {
 /**
  * Merges hook entries into `.codex/hooks.json`. Existing user-defined
  * hooks are preserved; entries previously written by us are recognized by
- * the shared `node ./.ai/kenkeep/hooks/codex/kk-` command prefix or the
- * legacy `node ./.codex/hooks/kk-` prefix and replaced wholesale.
+ * a command that contains the shared `.ai/kenkeep/hooks/codex/kk-` path
+ * marker or the legacy `.codex/hooks/kk-` marker, and replaced wholesale.
  *
  * Hook specs accepted here use repo-relative script paths (for example
  * `.ai/kenkeep/hooks/codex/kk-capture.cjs`). The caller of this function
@@ -146,14 +152,12 @@ export async function writeCodexHooks(
   const existing = readCodexHooks(paths);
   const hookTable: Record<string, CodexHookEntry[]> = { ...(existing.hooks ?? {}) };
 
-  // Strip out previously-owned entries identified by the command prefix.
+  // Strip out previously-owned entries identified by the command path marker.
   for (const [event, entries] of Object.entries(hookTable)) {
     const filtered = entries
       .map(entry => ({
         ...entry,
-        hooks: entry.hooks.filter(
-          h => !OWNED_COMMAND_PREFIXES.some(prefix => h.command.startsWith(prefix))
-        ),
+        hooks: entry.hooks.filter(h => !isOwnedCommand(h.command)),
       }))
       .filter(entry => entry.hooks.length > 0);
     if (filtered.length === 0) delete hookTable[event];
@@ -162,7 +166,11 @@ export async function writeCodexHooks(
 
   for (const hook of hooks) {
     const list = (hookTable[hook.event] ??= []);
-    const command = `node ./${hook.scriptPath}`;
+    // Codex runs `command` as `$SHELL -lc <command>` (falls back to /bin/sh;
+    // https://github.com/openai/codex/blob/main/codex-rs/hooks/src/engine/command_runner.rs,
+    // `build_command`). `$SHELL` can be a non-POSIX shell such as fish, so
+    // the guard is wrapped in an explicit `sh -c`.
+    const command = posixShCommand(guardedNodeCommand(`./${hook.scriptPath}`));
     const cmd: CodexHookCommand = {
       type: 'command',
       command,

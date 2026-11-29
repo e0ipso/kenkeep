@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { atomicWriteJson } from '../../lib/fs-atomic.js';
+import { guardedNodeCommand, posixShCommand } from '../../lib/shared-hooks.js';
 import type { HookEvent } from '../types.js';
 
 /**
@@ -85,7 +86,10 @@ export async function writeCursorHooksConfig(
   for (const hook of hooks) {
     const list = (hookTable[hook.event] ??= []);
     list.push({
-      command: `node ./${hook.scriptPath}`,
+      // Cursor docs say `command` "can be a shell string" but do not name the
+      // shell on macOS or Linux (https://cursor.com/docs/agent/hooks). The
+      // guard is wrapped in an explicit `sh -c` so it does not depend on it.
+      command: posixShCommand(guardedNodeCommand(`./${hook.scriptPath}`)),
       timeout: DEFAULT_HOOK_TIMEOUT_SECONDS,
     });
   }

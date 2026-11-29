@@ -1,8 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeClaudeHookConfig } from '../../src/harnesses/claude/hooks-config.js';
+import { codexHookSpecs } from '../../src/harnesses/codex/hook-spec.js';
 import { writeCodexHooks } from '../../src/harnesses/codex/hooks-config.js';
 import { writeCursorHooksConfig } from '../../src/harnesses/cursor/hooks-config.js';
 import {
@@ -13,6 +15,7 @@ import {
   writeCopilotInstructionsSentinel,
 } from '../../src/harnesses/copilot/hooks-config.js';
 import { KK_NAVIGATION_DIRECTIVE } from '../../src/lib/session-start.js';
+import { sharedHookScriptPath } from '../../src/lib/shared-hooks.js';
 import type { HarnessPaths } from '../../src/harnesses/types.js';
 
 function copilotPaths(root: string): HarnessPaths {
@@ -55,7 +58,8 @@ const roundTrips: HooksRoundTrip[] = [
       ]),
     readCommands: root =>
       flattenClaudeStyle(JSON.parse(readFileSync(join(root, '.claude/settings.json'), 'utf8'))),
-    expected: 'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"',
+    expected:
+      'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"; fi',
   },
   {
     id: 'codex',
@@ -65,7 +69,8 @@ const roundTrips: HooksRoundTrip[] = [
       ]),
     readCommands: root =>
       flattenClaudeStyle(JSON.parse(readFileSync(join(root, '.codex/hooks.json'), 'utf8'))),
-    expected: 'node ./.ai/kenkeep/hooks/codex/kk-capture.cjs',
+    expected:
+      "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-capture.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-capture.cjs; fi'",
   },
   {
     id: 'cursor',
@@ -79,7 +84,8 @@ const roundTrips: HooksRoundTrip[] = [
       };
       return Object.values(parsed.hooks).flatMap(entries => entries.map(e => e.command));
     },
-    expected: 'node ./.ai/kenkeep/hooks/cursor/kk-capture.cjs',
+    expected:
+      "sh -c 'if [ -f ./.ai/kenkeep/hooks/cursor/kk-capture.cjs ]; then exec node ./.ai/kenkeep/hooks/cursor/kk-capture.cjs; fi'",
   },
   {
     id: 'copilot',
@@ -121,6 +127,61 @@ describe('hook registration round-trip (parametrized over registered harnesses)'
   );
 });
 
+/**
+ * Runs the generated command the way the host does (through a shell) to prove
+ * the guard: a missing script is a silent no-op, and a present script gets
+ * stdin and keeps its own stdout and exit code. The Claude sandbox path holds
+ * a space to cover quoting of `$CLAUDE_PROJECT_DIR`.
+ */
+describe('guarded hook commands run through sh', () => {
+  let base: string;
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'kk-hooks-sh-'));
+  });
+  afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+  const guarded = roundTrips
+    .filter(rt => rt.id !== 'copilot')
+    .map(rt => ({
+      ...rt,
+      scriptPath: `.ai/kenkeep/hooks/${rt.id}/kk-capture.cjs`,
+      sandboxName: rt.id === 'claude' ? 'with space' : rt.id,
+    }));
+
+  it.each(guarded)(
+    '$id exits 0 silently without the script and execs it when present',
+    async ({ register, readCommands, scriptPath, sandboxName }) => {
+      const sandbox = join(base, sandboxName);
+      mkdirSync(sandbox, { recursive: true });
+      await register(sandbox, base);
+      const [command] = readCommands(sandbox, base);
+      const input = '{"prompt":"x"}';
+      const run = () =>
+        spawnSync('sh', ['-c', command as string], {
+          cwd: sandbox,
+          env: { ...process.env, CLAUDE_PROJECT_DIR: sandbox },
+          input,
+          encoding: 'utf8',
+        });
+
+      const missing = run();
+      expect(missing.status).toBe(0);
+      expect(missing.stdout).toBe('');
+      expect(missing.stderr).toBe('');
+
+      const script = join(sandbox, scriptPath);
+      mkdirSync(join(script, '..'), { recursive: true });
+      writeFileSync(
+        script,
+        "process.stdin.pipe(process.stdout); process.stdin.on('end', () => process.exit(3));\n"
+      );
+      const present = run();
+      expect(present.stdout).toBe(input);
+      expect(present.status).toBe(3);
+    }
+  );
+});
+
 describe('writeClaudeHookConfig (Claude settings.json specifics)', () => {
   let root: string;
   let settingsFile: string;
@@ -138,7 +199,7 @@ describe('writeClaudeHookConfig (Claude settings.json specifics)', () => {
     ]);
     const parsed = JSON.parse(readFileSync(settingsFile, 'utf8'));
     expect(parsed.hooks.SessionEnd[0].hooks[0].command).toBe(
-      'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"'
+      'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"; fi'
     );
   });
 
@@ -174,7 +235,7 @@ describe('writeClaudeHookConfig (Claude settings.json specifics)', () => {
     expect(commands).not.toContain('node "$CLAUDE_PROJECT_DIR/.claude/hooks/kk-old-name.mjs"');
     expect(commands).toContain('node ./scripts/user-stop.mjs');
     expect(commands).toContain(
-      'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"'
+      'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"; fi'
     );
   });
 
@@ -230,13 +291,56 @@ describe('writeCodexHooks (Codex hooks.json specifics)', () => {
     const parsed = JSON.parse(readFileSync(hooksFile, 'utf8'));
     expect(parsed.hooks.Stop[0].hooks[0]).toEqual({
       type: 'command',
-      command: 'node ./.ai/kenkeep/hooks/codex/kk-capture.cjs',
+      command:
+        "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-capture.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-capture.cjs; fi'",
       timeout: 30,
     });
     expect(parsed.hooks.SessionStart).toHaveLength(2);
     expect(parsed.hooks.SessionStart[1].hooks[0].command).toBe(
-      'node ./.ai/kenkeep/hooks/codex/kk-proposal-drain.cjs'
+      "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-proposal-drain.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-proposal-drain.cjs; fi'"
     );
+  });
+
+  it('replaces old, legacy, and guarded owned entries on upgrade and keeps user entries', async () => {
+    const userCommand = 'echo user-hook';
+    const owned = (command: string) => ({ hooks: [{ type: 'command', command }] });
+    mkdirSync(join(root, '.codex'), { recursive: true });
+    writeFileSync(
+      hooksFile,
+      JSON.stringify({
+        hooks: {
+          Stop: [
+            owned('node ./.ai/kenkeep/hooks/codex/kk-capture.cjs'),
+            owned('node ./.codex/hooks/kk-old.cjs'),
+            owned(
+              'if [ -f ./.ai/kenkeep/hooks/codex/kk-capture.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-capture.cjs; fi'
+            ),
+            owned(userCommand),
+          ],
+        },
+      })
+    );
+
+    const specs = codexHookSpecs.map(spec => ({
+      event: spec.event,
+      scriptPath: sharedHookScriptPath('codex', spec.scriptPath),
+      ...(spec.async ? { async: true } : {}),
+    }));
+    await writeCodexHooks(root, specs);
+
+    const parsed = JSON.parse(readFileSync(hooksFile, 'utf8')) as {
+      hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+    };
+    const commandsFor = (event: string) =>
+      (parsed.hooks[event] ?? []).flatMap(entry => entry.hooks.map(h => h.command));
+    const events = new Set(codexHookSpecs.map(spec => spec.event));
+    for (const event of events) {
+      const ours = commandsFor(event).filter(c => c.includes('.ai/kenkeep/hooks/codex/kk-'));
+      expect(ours).toHaveLength(codexHookSpecs.filter(spec => spec.event === event).length);
+    }
+    const all = Object.keys(parsed.hooks).flatMap(commandsFor);
+    expect(all).toContain(userCommand);
+    expect(all.some(c => c.includes('.codex/hooks/kk-old.cjs'))).toBe(false);
   });
 
   it('refuses to write when .codex/config.toml defines a [hooks] table', async () => {
@@ -271,7 +375,20 @@ describe('writeCursorHooksConfig (Cursor hooks.json specifics)', () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  it('writes the native Cursor shape with version and flat command entries', async () => {
+  it('writes the native Cursor shape and replaces old unguarded owned entries', async () => {
+    mkdirSync(join(root, '.cursor'), { recursive: true });
+    writeFileSync(
+      hooksFile,
+      JSON.stringify({
+        version: 1,
+        hooks: {
+          stop: [
+            { command: 'node ./.ai/kenkeep/hooks/cursor/kk-capture.cjs' },
+            { command: 'node ./.cursor/hooks/kk-capture.mjs' },
+          ],
+        },
+      })
+    );
     await writeCursorHooksConfig(root, [
       { event: 'stop', scriptPath: '.ai/kenkeep/hooks/cursor/kk-capture.cjs' },
       { event: 'sessionStart', scriptPath: '.ai/kenkeep/hooks/cursor/kk-session-start.cjs' },
@@ -279,10 +396,14 @@ describe('writeCursorHooksConfig (Cursor hooks.json specifics)', () => {
     const parsed = JSON.parse(readFileSync(hooksFile, 'utf8'));
     expect(parsed.version).toBe(1);
     expect(parsed.hooks.stop).toEqual([
-      { command: 'node ./.ai/kenkeep/hooks/cursor/kk-capture.cjs', timeout: 30 },
+      {
+        command:
+          "sh -c 'if [ -f ./.ai/kenkeep/hooks/cursor/kk-capture.cjs ]; then exec node ./.ai/kenkeep/hooks/cursor/kk-capture.cjs; fi'",
+        timeout: 30,
+      },
     ]);
     expect(parsed.hooks.sessionStart[0].command).toBe(
-      'node ./.ai/kenkeep/hooks/cursor/kk-session-start.cjs'
+      "sh -c 'if [ -f ./.ai/kenkeep/hooks/cursor/kk-session-start.cjs ]; then exec node ./.ai/kenkeep/hooks/cursor/kk-session-start.cjs; fi'"
     );
   });
 });

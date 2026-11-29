@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { getHarness, hasHarness, listHarnessIds } from '../harnesses/registry.js';
 import type { HarnessAdapter } from '../harnesses/types.js';
@@ -56,10 +64,27 @@ const SESSIONS_RETENTION_OPT_IN = /^!\/?_sessions\/?$/;
 // upgrades must drop these legacy lines rather than leave both forms in place.
 const LEGACY_UNANCHORED_GITIGNORE_LINES = new Set(['_sessions/', '_logs/', 'hooks/']);
 
+/**
+ * True when `root` resolves to the user's home directory. A failed realpath
+ * (for example, a missing home directory) skips the check.
+ */
+function isHomeDirectory(root: string): boolean {
+  try {
+    return realpathSync(root) === realpathSync(homedir());
+  } catch {
+    return false;
+  }
+}
+
 export async function runInit(opts: InitOptions): Promise<void> {
   validateHarnesses(opts.harnesses);
 
   const root = findRepoRoot();
+  if (isHomeDirectory(root)) {
+    log.warn(
+      `${root} is your home directory. Host configs here can be user-scope (Claude Code reads ~/.claude/settings.json in every project), so kenkeep hooks may run in every project. Run \`npx kenkeep init --harnesses <id>\` inside a project instead.`
+    );
+  }
   const paths = repoPaths(root);
   const templatesDir = packageTemplatesDir();
   if (!existsSync(templatesDir)) {

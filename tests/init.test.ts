@@ -47,6 +47,7 @@ describe('init', () => {
     const result = await runCli(sandbox, ['init', '--harnesses', 'claude']);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain('Initialized.');
+    expect(result.stderr).not.toContain('user-scope');
 
     const expected = [
       '.ai/kenkeep/README.md',
@@ -418,6 +419,18 @@ describe('init', () => {
     expect(existsSync(join(sandbox, '.github/hooks/kk.json'))).toBe(true);
   });
 
+  it('warns but still installs when the root is the home directory', async () => {
+    // A non-git home directory: findRepoRoot falls back to cwd, which is HOME.
+    rmSync(join(sandbox, '.git'), { recursive: true, force: true });
+
+    const result = await runCli(sandbox, ['init', '--harnesses', 'claude'], { HOME: sandbox });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain('Initialized.');
+    expect(result.stderr).toContain('user-scope');
+    expect(result.stderr.match(/user-scope/g)).toHaveLength(1);
+    expect(existsSync(join(sandbox, '.claude/settings.json'))).toBe(true);
+  });
+
   it('rejects unsupported harness ids', async () => {
     const result = await runCli(sandbox, ['init', '--harnesses', 'not-a-harness']);
     expect(result.exitCode).not.toBe(0);
@@ -470,14 +483,14 @@ describe('init', () => {
       const entries = settings.hooks?.[event];
       expect(entries, `expected hook entry for ${event}`).toBeDefined();
       expect(entries?.[0]?.hooks[0]?.command).toBe(
-        'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"'
+        'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-capture.cjs"; fi'
       );
     }
     const sessionEnd = (settings.hooks?.['SessionEnd'] ?? []).flatMap(e =>
       e.hooks.map(h => h.command)
     );
     expect(sessionEnd).toContain(
-      'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-lint-tick.cjs"'
+      'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-lint-tick.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-lint-tick.cjs"; fi'
     );
 
     const sessionStart = settings.hooks?.['SessionStart'];
@@ -488,11 +501,13 @@ describe('init', () => {
     expect(startCommands).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          command: 'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-proposal-drain.cjs"',
+          command:
+            'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-proposal-drain.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-proposal-drain.cjs"; fi',
           async: true,
         }),
         expect.objectContaining({
-          command: 'node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-session-start.cjs"',
+          command:
+            'if [ -f "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-session-start.cjs" ]; then exec node "$CLAUDE_PROJECT_DIR/.ai/kenkeep/hooks/claude/kk-session-start.cjs"; fi',
         }),
       ])
     );

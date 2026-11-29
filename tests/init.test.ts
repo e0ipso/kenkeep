@@ -47,6 +47,7 @@ describe('init', () => {
     const result = await runCli(sandbox, ['init', '--harnesses', 'claude']);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain('Initialized.');
+    expect(result.stderr).not.toContain('user-scope');
 
     const expected = [
       '.ai/kenkeep/README.md',
@@ -416,6 +417,18 @@ describe('init', () => {
     expect(result.stdout).not.toContain('.copilot/');
     expect(existsSync(join(sandbox, '.copilot'))).toBe(false);
     expect(existsSync(join(sandbox, '.github/hooks/kk.json'))).toBe(true);
+  });
+
+  it('warns but still installs when the root is the home directory', async () => {
+    // A non-git home directory: findRepoRoot falls back to cwd, which is HOME.
+    rmSync(join(sandbox, '.git'), { recursive: true, force: true });
+
+    const result = await runCli(sandbox, ['init', '--harnesses', 'claude'], { HOME: sandbox });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain('Initialized.');
+    expect(result.stderr).toContain('user-scope');
+    expect(result.stderr.match(/user-scope/g)).toHaveLength(1);
+    expect(existsSync(join(sandbox, '.claude/settings.json'))).toBe(true);
   });
 
   it('rejects unsupported harness ids', async () => {
